@@ -15,34 +15,34 @@ public class BackendClient {
     private static final int PORT = 10000;
     private static final long RECONNECT_DELAY = 5000L;
     private static final int MAX_RECONNECT_ATTEMPTS = 3;
-
     private Socket socket;
     private PrintWriter out;
     private BufferedReader in;
-
     private Thread listenerThread;
     private Thread reconnectThread;
-
     private BukkitTask pingTask;
-
+    private BukkitTask restartTask;
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicBoolean reconnecting = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
-
+    private final AtomicBoolean restartScheduled = new AtomicBoolean(false);
     private final AtomicInteger reconnectAttempts = new AtomicInteger(0);
 
     public void connect() {
 
         if (shuttingDown.get()) return;
+
         try {
             openSocket();
             connected.set(true);
             reconnectAttempts.set(0);
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                if (player.hasPermission("backend.admin")) {
-                    player.sendMessage("[BackendClient] Connected");
+            Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    if (player.hasPermission("backend.admin")) {
+                        player.sendMessage("[BackendClient] Connected");
+                    }
                 }
-            }
+            });
             System.out.println("[BackendClient] Connected");
             startListener();
         } catch (Exception e) {
@@ -88,37 +88,42 @@ public class BackendClient {
 
     private void handle(String msg) {
         if ("bc_globalrestart_allow".equalsIgnoreCase(msg)) {
-            API.getInstance().getServer().shutdown();
+            Bukkit.getScheduler().runTask(API.getInstance(), this::scheduleRestart);
         } else if (msg.startsWith("gbc_")) {
-            String zweiterString = "";
-            for (int x = 0; x < msg.length(); x++) {
-                if (msg.charAt(x) == '_') {
-                    zweiterString = msg.substring(x + 1);
-                    break;
-                }
-            }
-            API.getInstance().getServer().broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
-            API.getInstance().getServer().broadcastMessage("");
-            API.getInstance().getServer().broadcastMessage(zweiterString);
-            API.getInstance().getServer().broadcastMessage("");
-            API.getInstance().getServer().broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
+            String zweiterString = msg.substring(msg.indexOf('_') + 1);
+            Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+                Bukkit.broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
+                Bukkit.broadcastMessage("");
+                Bukkit.broadcastMessage(zweiterString);
+                Bukkit.broadcastMessage("");
+                Bukkit.broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
+            });
         } else if (msg.startsWith("bc_backendrestart")) {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                if (player.hasPermission("backend.admin")) {
-                    player.sendMessage("Backendrestart");
+            Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    if (player.hasPermission("backend.admin")) {
+                        player.sendMessage("Backendrestart");
+                    }
                 }
-            }
+            });
         }
-
         System.out.println("[BACKEND] " + msg);
+    }
+
+    private void scheduleRestart() {
+        if (!restartScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        int[] countdown = {60, 30, 10, 5, 4, 3, 2, 1};
+        for (int seconds : countdown) {
+            Bukkit.getScheduler().runTaskLater(API.getInstance(),() -> Bukkit.broadcastMessage("§cNeustart in §e" + seconds + " §cSekunden!"), (60 - seconds) * 20L);
+        }
+        restartTask = Bukkit.getScheduler().runTaskLater(API.getInstance(), Bukkit::shutdown, 60 * 20L);
     }
 
     private void reconnect() {
         if (shuttingDown.get()) return;
-        if (!reconnecting.compareAndSet(false, true)) {
-            return;
-        }
-
+        if (!reconnecting.compareAndSet(false, true)) return;
         reconnectThread = new Thread(() -> {
             try {
                 while (!connected.get() && !shuttingDown.get()) {
@@ -129,11 +134,13 @@ public class BackendClient {
                         openSocket();
                         connected.set(true);
                         reconnectAttempts.set(0);
-                        for (Player player : Bukkit.getOnlinePlayers()) {
-                            if (player.hasPermission("backend.admin")) {
-                                player.sendMessage("Backend connected");
+                        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+                            for (Player player : Bukkit.getOnlinePlayers()) {
+                                if (player.hasPermission("backend.admin")) {
+                                    player.sendMessage("Backend connected");
+                                }
                             }
-                        }
+                        });
                         System.out.println("[BackendClient] Reconnected");
                         startListener();
                         send("statsport_" + API.getInstance().getServer().getPort());
@@ -155,14 +162,12 @@ public class BackendClient {
                 reconnecting.set(false);
             }
         });
-
         reconnectThread.setName("Backend-Reconnect");
         reconnectThread.setDaemon(true);
         reconnectThread.start();
     }
 
     public void send(String msg) {
-
         if (!isConnected()) {
             return;
         }
@@ -187,14 +192,20 @@ public class BackendClient {
         shuttingDown.set(true);
         connected.set(false);
         System.out.println("DISCONNECT START");
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            if (player.hasPermission("backend.admin")) {
-                player.sendMessage("DISCONNECT START");
+        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (player.hasPermission("backend.admin")) {
+                    player.sendMessage("DISCONNECT START");
+                }
             }
-        }
+        });
         if (pingTask != null) {
             pingTask.cancel();
             pingTask = null;
+        }
+        if (restartTask != null) {
+            restartTask.cancel();
+            restartTask = null;
         }
         closeSocketQuietly();
         if (listenerThread != null) {
@@ -204,13 +215,14 @@ public class BackendClient {
             reconnectThread.interrupt();
         }
         System.out.println("DISCONNECT END");
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            if (player.hasPermission("backend.admin")) {
-                player.sendMessage("DISCONNECT END");
+        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (player.hasPermission("backend.admin")) {
+                    player.sendMessage("DISCONNECT END");
+                }
             }
-        }
+        });
     }
-
     private void closeSocketQuietly() {
         try {
             if (socket != null) {
@@ -218,7 +230,6 @@ public class BackendClient {
                 socket.shutdownOutput();
             }
         } catch (Exception ignored) {}
-
         try {
             if (in != null) {
                 in.close();
@@ -229,13 +240,11 @@ public class BackendClient {
                 out.close();
             }
         } catch (Exception ignored) {}
-
         try {
             if (socket != null) {
                 socket.close();
             }
         } catch (Exception ignored) {}
-
         in = null;
         out = null;
         socket = null;
