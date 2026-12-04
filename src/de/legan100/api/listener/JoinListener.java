@@ -1,7 +1,7 @@
 package de.legan100.api.listener;
 
 import de.legan100.api.api.MoneyAPI;
-import de.legan100.api.commands.CMD_Wartung;
+import de.legan100.api.commands.localadmin.CMD_Wartung;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;

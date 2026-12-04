@@ -1,4 +1,4 @@
-package de.legan100.api.commands;
+package de.legan100.api.commands.chat;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;

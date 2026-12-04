@@ -1,4 +1,4 @@
-package de.legan100.api.commands;
+package de.legan100.api.commands.backend;
 
 import de.legan100.api.API;
 import org.bukkit.command.Command;

@@ -1,4 +1,4 @@
-package de.legan100.api.commands;
+package de.legan100.api.commands.localadmin;
 
 import java.io.File;
 import org.bukkit.command.Command;

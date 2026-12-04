@@ -1,4 +1,4 @@
-package de.legan100.api.commands;
+package de.legan100.api.commands.gamemode;
 
 import org.bukkit.GameMode;
 import org.bukkit.command.Command;
@@ -9,7 +9,7 @@ import org.bukkit.entity.Player;
 
 import java.io.File;
 
-public class CMD_Adventure implements CommandExecutor {
+public class CMD_Creativ  implements CommandExecutor {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String s, String[] strings) {
         File messageDE = new File("plugins//API//message_de_DE.yml");
@@ -17,14 +17,12 @@ public class CMD_Adventure implements CommandExecutor {
         if(sender instanceof Player p){
             if(p.hasPermission("system.vorstand")){
                 p.setGameMode(GameMode.CREATIVE);
-                p.sendMessage(cfg1.getString("message.prefix") + cfg1.getString("message.changeGamemode.adventure"));
+                p.sendMessage(cfg1.getString("message.prefix") + cfg1.getString("message.changeGamemode.creativ"));
             } else {
                 p.sendMessage(cfg1.getString("message.prefix") + cfg1.getString("message.noPerms"));
             }
         } else {
             sender.sendMessage(cfg1.getString("message.prefix") + cfg1.getString("message.onlyPlayerAllowed"));
-        }
-
-        return false;
+        }        return false;
     }
 }

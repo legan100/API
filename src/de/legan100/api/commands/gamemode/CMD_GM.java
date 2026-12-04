@@ -1,4 +1,4 @@
-package de.legan100.api.commands;
+package de.legan100.api.commands.gamemode;
 
 import org.bukkit.GameMode;
 import org.bukkit.command.Command;

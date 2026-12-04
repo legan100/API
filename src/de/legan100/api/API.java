@@ -1,6 +1,19 @@
 package de.legan100.api;
 
 import de.legan100.api.commands.*;
+import de.legan100.api.commands.backend.CMD_GetBackendConnection;
+import de.legan100.api.commands.backend.CMD_backendrestart;
+import de.legan100.api.commands.backend.CMD_globalchatclear;
+import de.legan100.api.commands.backend.CMD_globalrestart;
+import de.legan100.api.commands.chat.CMD_Chat;
+import de.legan100.api.commands.chat.CMD_Chatclear;
+import de.legan100.api.commands.chat.CMD_color;
+import de.legan100.api.commands.gamemode.CMD_Adventure;
+import de.legan100.api.commands.gamemode.CMD_Creativ;
+import de.legan100.api.commands.gamemode.CMD_GM;
+import de.legan100.api.commands.gamemode.CMD_Spectator;
+import de.legan100.api.commands.localadmin.*;
+import de.legan100.api.commands.money.*;
 import de.legan100.api.listener.ChatListener;
 import de.legan100.api.listener.JoinListener;
 import de.legan100.api.utils.BackendClient;
