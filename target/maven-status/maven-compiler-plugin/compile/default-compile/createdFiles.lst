@@ -4,8 +4,10 @@ de\legan100\api\commands\gamemode\CMD_Spectator.class
 de\legan100\api\commands\chat\CMD_color.class
 de\legan100\api\commands\chat\CMD_Chatclear.class
 de\legan100\api\commands\gamemode\CMD_Survival.class
+de\legan100\api\commands\money\CMD_Help.class
 de\legan100\api\API.class
 de\legan100\api\commands\backend\CMD_backendrestart.class
+de\legan100\api\commands\backend\CMD_toggleBackendShotdown.class
 de\legan100\api\commands\CMD_Regeln.class
 de\legan100\api\commands\chat\CMD_Chat.class
 de\legan100\api\commands\CMD_gruss.class
@@ -17,6 +19,7 @@ de\legan100\api\commands\CMD_msg.class
 de\legan100\api\commands\localadmin\CMD_BCL.class
 de\legan100\api\api\MoneyAPI.class
 de\legan100\api\commands\CMD_Discord.class
+de\legan100\api\utils\Standardmanager.class
 de\legan100\api\commands\CMD_TS.class
 de\legan100\api\commands\backend\CMD_globalrestart.class
 de\legan100\api\listener\JoinListener.class
@@ -32,6 +35,7 @@ de\legan100\api\commands\money\CMD_RemoveMoney.class
 de\legan100\api\commands\localadmin\CMD_port.class
 de\legan100\api\commands\backend\CMD_globalchatclear.class
 de\legan100\api\commands\gamemode\CMD_GM.class
+de\legan100\api\utils\BackendClient$Status.class
 de\legan100\api\commands\money\CMD_PayAll.class
 de\legan100\api\commands\backend\CMD_GetBackendConnection.class
 de\legan100\api\commands\backend\GetBungeeServers.class

@@ -1,252 +1,475 @@
+
 package de.legan100.api.utils;
 
 import de.legan100.api.API;
+import de.legan100.api.commands.localadmin.CMD_Wartung;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.configuration.file.YamlConfiguration;
 
-import java.io.*;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.util.concurrent.atomic.*;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.io.File;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class BackendClient {
 
-    private static final String HOST = "127.0.0.1";
-    private static final int PORT = 10000;
-    private static final long RECONNECT_DELAY = 5000L;
-    private static final int MAX_RECONNECT_ATTEMPTS = 3;
-    private Socket socket;
-    private PrintWriter out;
-    private BufferedReader in;
-    private Thread listenerThread;
-    private Thread reconnectThread;
-    private BukkitTask pingTask;
-    private BukkitTask restartTask;
-    private final AtomicBoolean connected = new AtomicBoolean(false);
-    private final AtomicBoolean reconnecting = new AtomicBoolean(false);
+    public enum Status {
+        DISCONNECTED,
+        CONNECTING,
+        CONNECTED,
+        RECONNECTING,
+        SHUTDOWN
+    }
+
+    private static final File CONFIG_FILE = FileManager.getAPIFile("backend.yml");
+
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "Backend-Executor");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private final AtomicBoolean connecting = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private final AtomicBoolean restartScheduled = new AtomicBoolean(false);
-    private final AtomicInteger reconnectAttempts = new AtomicInteger(0);
+
+    private final Object socketLock = new Object();
+    private final Object sendLock = new Object();
+
+    private volatile Socket socket;
+    private volatile PrintWriter out;
+    private volatile BufferedReader in;
+    private volatile Thread listenerThread;
+    private volatile Status status = Status.DISCONNECTED;
+
+    private volatile long lastPong;
+    private volatile int reconnectAttempts;
+
+    private ScheduledFuture<?> reconnectFuture;
+    private ScheduledFuture<?> pingFuture;
+
+    private BukkitTask restartTask;
+
+    private String host;
+    private int port;
+    private int connectTimeout;
+    private int reconnectDelay;
+    private int maxReconnectAttempts;
+    private int pingInterval;
+    private int pingTimeout;
+
+    public BackendClient() {
+        loadConfig();
+    }
+
+    private void loadConfig() {
+        YamlConfiguration cfg = YamlConfiguration.loadConfiguration(CONFIG_FILE);
+
+        cfg.addDefault("Backend.host", "127.0.0.1");
+        cfg.addDefault("Backend.port", 10000);
+        cfg.addDefault("Backend.connectTimeout", 3000);
+        cfg.addDefault("Backend.reconnectDelay", 5000);
+        cfg.addDefault("Backend.maxReconnectAttempts", 0);
+        cfg.addDefault("Backend.pingInterval", 5000);
+        cfg.addDefault("Backend.pingTimeout", 15000);
+
+        cfg.options().copyDefaults(true);
+        FileManager.saveConfig(cfg, CONFIG_FILE);
+
+        host = cfg.getString("Backend.host", "127.0.0.1");
+        port = cfg.getInt("Backend.port", 10000);
+        connectTimeout = Math.max(1000, cfg.getInt("Backend.connectTimeout", 3000));
+        reconnectDelay = Math.max(1000, cfg.getInt("Backend.reconnectDelay", 5000));
+        maxReconnectAttempts = Math.max(0, cfg.getInt("Backend.maxReconnectAttempts", 0));
+        pingInterval = Math.max(1000, cfg.getInt("Backend.pingInterval", 5000));
+        pingTimeout = Math.max(pingInterval * 2, cfg.getInt("Backend.pingTimeout", 15000));
+    }
 
     public void connect() {
-
         if (shuttingDown.get()) return;
+        executor.execute(this::connectInternal);
+    }
+
+    private void connectInternal() {
+        if (shuttingDown.get() || isConnected() || !connecting.compareAndSet(false, true)) return;
+
+        status = reconnectAttempts == 0 ? Status.CONNECTING : Status.RECONNECTING;
+
+        Socket newSocket = new Socket();
 
         try {
-            openSocket();
-            connected.set(true);
-            reconnectAttempts.set(0);
-            Bukkit.getScheduler().runTask(API.getInstance(), () -> {
-                for (Player player : Bukkit.getOnlinePlayers()) {
-                    if (player.hasPermission("backend.admin")) {
-                        player.sendMessage("[BackendClient] Connected");
-                    }
+            newSocket.connect(new InetSocketAddress(host, port), connectTimeout);
+            newSocket.setKeepAlive(true);
+            newSocket.setTcpNoDelay(true);
+            newSocket.setSoTimeout(1000);
+
+            BufferedReader newIn = new BufferedReader(
+                    new InputStreamReader(newSocket.getInputStream(), StandardCharsets.UTF_8)
+            );
+
+            PrintWriter newOut = new PrintWriter(
+                    newSocket.getOutputStream(), true, StandardCharsets.UTF_8
+            );
+
+            synchronized (socketLock) {
+                if (shuttingDown.get()) {
+                    newSocket.close();
+                    return;
                 }
-            });
-            System.out.println("[BackendClient] Connected");
-            startListener();
+
+                socket = newSocket;
+                in = newIn;
+                out = newOut;
+            }
+
+            status = Status.CONNECTED;
+            reconnectAttempts = 0;
+            lastPong = System.currentTimeMillis();
+
+            cancelReconnect();
+            startHeartbeat();
+
+            log("Connected to " + host + ":" + port);
+            notifyAdmins("§a[BackendClient] Connected");
+
+            send("statsport_" + API.getInstance().getServer().getPort());
+
+            startListener(newSocket, newIn);
+
         } catch (Exception e) {
-            connected.set(false);
-            reconnect();
+            closeSocket(newSocket);
+            status = Status.DISCONNECTED;
+            log("Connection failed: " + e.getMessage());
+            scheduleReconnect();
+        } finally {
+            connecting.set(false);
         }
     }
 
-    private void openSocket() throws IOException {
-        socket = new Socket(HOST, PORT);
-        socket.setKeepAlive(true);
-        socket.setTcpNoDelay(true);
-        out = new PrintWriter(socket.getOutputStream(), true);
-        in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-    }
-
-    private void startListener() {
-        listenerThread = new Thread(() -> {
+    private void startListener(Socket currentSocket, BufferedReader reader) {
+        Thread thread = new Thread(() -> {
             try {
                 String line;
-                while (!shuttingDown.get()) {
+
+                while (!shuttingDown.get() && !currentSocket.isClosed()) {
                     try {
-                        line = in.readLine();
-                        if (line == null) {
-                            break;
-                        }
-                    } catch (Exception e) {
-                        break;
+                        line = reader.readLine();
+                    } catch (SocketTimeoutException ignored) {
+                        continue;
                     }
+
+                    if (line == null) break;
+
                     handle(line);
                 }
+            } catch (IOException e) {
+                if (!shuttingDown.get()) {}
             } finally {
-                connected.set(false);
-                if (!shuttingDown.get()) {
-                    reconnect();
-                }
+                handleDisconnect(currentSocket);
             }
         });
-        listenerThread.setName("Backend-Listener");
-        listenerThread.setDaemon(true);
-        listenerThread.start();
+
+        thread.setName("Backend-Listener");
+        thread.setDaemon(true);
+        listenerThread = thread;
+        thread.start();
     }
 
     private void handle(String msg) {
-        if ("bc_globalrestart_allow".equalsIgnoreCase(msg)) {
-            Bukkit.getScheduler().runTask(API.getInstance(), this::scheduleRestart);
-        } else if (msg.startsWith("gbc_")) {
-            String zweiterString = msg.substring(msg.indexOf('_') + 1);
-            Bukkit.getScheduler().runTask(API.getInstance(), () -> {
-                Bukkit.broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
-                Bukkit.broadcastMessage("");
-                Bukkit.broadcastMessage(zweiterString);
-                Bukkit.broadcastMessage("");
-                Bukkit.broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
-            });
-        } else if (msg.startsWith("bc_backendrestart")) {
-            Bukkit.getScheduler().runTask(API.getInstance(), () -> {
-                for (Player player : Bukkit.getOnlinePlayers()) {
-                    if (player.hasPermission("backend.admin")) {
-                        player.sendMessage("Backendrestart");
-                    }
-                }
-            });
-        }
-        System.out.println("[BACKEND] " + msg);
-    }
+        if (msg == null || msg.isEmpty()) return;
 
-    private void scheduleRestart() {
-        if (!restartScheduled.compareAndSet(false, true)) {
+        log("Received: " + msg);
+
+        if (msg.equalsIgnoreCase("pong")) {
+            lastPong = System.currentTimeMillis();
             return;
         }
-        int[] countdown = {60, 30, 10, 5, 4, 3, 2, 1};
-        for (int seconds : countdown) {
-            Bukkit.getScheduler().runTaskLater(API.getInstance(),() -> Bukkit.broadcastMessage("§cNeustart in §e" + seconds + " §cSekunden!"), (60 - seconds) * 20L);
+
+        if (msg.equalsIgnoreCase("bc_globalrestart_allow")) {
+            runSync(this::scheduleRestart);
+            return;
         }
-        restartTask = Bukkit.getScheduler().runTaskLater(API.getInstance(), Bukkit::shutdown, 60 * 20L);
+
+        if (msg.startsWith("gbc_")) {
+            String message = msg.substring(4);
+            runSync(() -> {
+                Bukkit.broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
+                Bukkit.broadcastMessage("");
+                Bukkit.broadcastMessage(message);
+                Bukkit.broadcastMessage("");
+                Bukkit.broadcastMessage("§9-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*");
+            });
+            return;
+        }
+
+        if (msg.equalsIgnoreCase("bc_backendrestart")) {
+            notifyAdmins("§c[Backend] Der Backendserver wird neugestartet.");
+            return;
+        }
+
+        if (msg.equalsIgnoreCase("maintenance_on")) {
+            runSync(() -> setMaintenance(true));
+            return;
+        }
+
+        if (msg.equalsIgnoreCase("maintenance_off")) {
+            runSync(() -> setMaintenance(false));
+            return;
+        }
+
+        if (msg.equalsIgnoreCase("maintenance_status")) {
+            send("maintenance_status_" + CMD_Wartung.isWartung());
+        }
     }
 
-    private void reconnect() {
-        if (shuttingDown.get()) return;
-        if (!reconnecting.compareAndSet(false, true)) return;
-        reconnectThread = new Thread(() -> {
-            try {
-                while (!connected.get() && !shuttingDown.get()) {
-                    int attempt = reconnectAttempts.incrementAndGet();
-                    try {
-                        System.out.println("[BackendClient] Reconnect attempt " + attempt + "/" + MAX_RECONNECT_ATTEMPTS);
-                        closeSocketQuietly();
-                        openSocket();
-                        connected.set(true);
-                        reconnectAttempts.set(0);
-                        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
-                            for (Player player : Bukkit.getOnlinePlayers()) {
-                                if (player.hasPermission("backend.admin")) {
-                                    player.sendMessage("Backend connected");
-                                }
-                            }
-                        });
-                        System.out.println("[BackendClient] Reconnected");
-                        startListener();
-                        send("statsport_" + API.getInstance().getServer().getPort());
-                        return;
-                    } catch (Exception ignored) {
-                        if (attempt >= MAX_RECONNECT_ATTEMPTS) {
-                            Bukkit.getLogger().severe("[BackendClient] Backend unreachable after " + MAX_RECONNECT_ATTEMPTS + " reconnect attempts. Shutting down server.");
-                            Bukkit.getScheduler().runTask(API.getInstance(), Bukkit::shutdown);
-                            return;
-                        }
-                    }
-                    try {
-                        Thread.sleep(RECONNECT_DELAY);
-                    } catch (InterruptedException ignored) {
-                        return;
-                    }
-                }
-            } finally {
-                reconnecting.set(false);
+    private void startHeartbeat() {
+        cancelHeartbeat();
+
+        pingFuture = executor.scheduleAtFixedRate(() -> {
+            if (!isConnected()) return;
+
+            if (System.currentTimeMillis() - lastPong > pingTimeout) {
+                log("Heartbeat timeout");
+                disconnectSocket();
+                return;
             }
-        });
-        reconnectThread.setName("Backend-Reconnect");
-        reconnectThread.setDaemon(true);
-        reconnectThread.start();
+
+            send("ping");
+        }, pingInterval, pingInterval, TimeUnit.MILLISECONDS);
+    }
+
+    private void cancelHeartbeat() {
+        if (pingFuture != null) {
+            pingFuture.cancel(false);
+            pingFuture = null;
+        }
+    }
+
+    private void scheduleReconnect() {
+        if (shuttingDown.get() || isConnected()) return;
+
+        synchronized (socketLock) {
+            if (reconnectFuture != null && !reconnectFuture.isDone()) return;
+
+            reconnectAttempts++;
+
+            if (maxReconnectAttempts > 0 && reconnectAttempts > maxReconnectAttempts) {
+                status = Status.DISCONNECTED;
+                log("Maximum reconnect attempts reached");
+                notifyAdmins("§c[BackendClient] Backend nicht erreichbar.");
+                return;
+            }
+
+            status = Status.RECONNECTING;
+
+            log("Reconnect attempt " + reconnectAttempts);
+
+            notifyAdmins("§e[BackendClient] Reconnect attempt " + reconnectAttempts);
+
+            reconnectFuture = executor.schedule(() -> {
+                reconnectFuture = null;
+                connectInternal();
+            }, reconnectDelay, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void cancelReconnect() {
+        synchronized (socketLock) {
+            if (reconnectFuture != null) {
+                reconnectFuture.cancel(false);
+                reconnectFuture = null;
+            }
+        }
+    }
+
+    private void handleDisconnect(Socket disconnectedSocket) {
+        synchronized (socketLock) {
+            if (socket != disconnectedSocket) return;
+
+            socket = null;
+            in = null;
+            out = null;
+        }
+
+        cancelHeartbeat();
+        closeSocket(disconnectedSocket);
+
+        if (!shuttingDown.get()) {
+            status = Status.DISCONNECTED;
+            scheduleReconnect();
+        }
+    }
+
+    private void disconnectSocket() {
+        Socket currentSocket = socket;
+
+        if (currentSocket != null) {
+            handleDisconnect(currentSocket);
+        } else {
+            scheduleReconnect();
+        }
     }
 
     public void send(String msg) {
-        if (!isConnected()) {
-            return;
-        }
-        try {
-            out.println(msg);
-            if (out.checkError()) {
-                throw new IOException("Write failed");
-            }
-        } catch (Exception e) {
-            connected.set(false);
-            if (!shuttingDown.get()) {
-                reconnect();
+        if (!isConnected() || msg == null) return;
+
+        synchronized (sendLock) {
+            PrintWriter writer = out;
+
+            if (writer == null) return;
+
+            writer.println(msg);
+
+            if (writer.checkError()) {
+                disconnectSocket();
             }
         }
     }
 
     public boolean isConnected() {
-        return connected.get() && socket != null && !socket.isClosed();
+        Socket currentSocket = socket;
+        return status == Status.CONNECTED
+                && currentSocket != null
+                && currentSocket.isConnected()
+                && !currentSocket.isClosed();
     }
 
-    public void disconnect() {
-        shuttingDown.set(true);
-        connected.set(false);
-        System.out.println("DISCONNECT START");
-        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+    public Status getStatus() {
+        return status;
+    }
+
+    public int getReconnectAttempts() {
+        return reconnectAttempts;
+    }
+
+    public void broadcast(String message) {
+        send("gbc_" + message);
+    }
+
+    public void requestGlobalRestart() {
+        send("bc_globalrestart");
+    }
+
+    public void requestMaintenanceStatus() {
+        send("maintenance_status");
+    }
+
+    public void setMaintenance(boolean enabled) {
+        CMD_Wartung.setWartung(enabled);
+
+        if (enabled) {
+            Bukkit.broadcastMessage("§cDer Wartungsmodus wurde aktiviert.");
+
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (!player.hasPermission("system.team") && !player.isWhitelisted()) {
+                    player.kickPlayer(
+                            "\n\n§cZurzeit befinden wir uns im Wartungsmodus.\n\n" +
+                                    "§aTeamSpeak: LegendenArmy.de"
+                    );
+                }
+            }
+
+            send("maintenance_on");
+        } else {
+            Bukkit.broadcastMessage("§aDer Wartungsmodus wurde deaktiviert.");
+            send("maintenance_off");
+        }
+    }
+
+    private void scheduleRestart() {
+        if (!restartScheduled.compareAndSet(false, true)) return;
+
+        int[] countdown = {60, 30, 10, 5, 4, 3, 2, 1};
+
+        for (int seconds : countdown) {
+            Bukkit.getScheduler().runTaskLater(API.getInstance(),
+                    () -> Bukkit.broadcastMessage("§cNeustart in §e" + seconds + " §cSekunden!"),
+                    (60L - seconds) * 20L);
+        }
+
+        restartTask = Bukkit.getScheduler().runTaskLater(
+                API.getInstance(),
+                Bukkit::shutdown,
+                60L * 20L
+        );
+    }
+
+    private void notifyAdmins(String message) {
+        if (shuttingDown.get()) return;
+
+        runSync(() -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.hasPermission("backend.admin")) {
-                    player.sendMessage("DISCONNECT START");
+                    player.sendMessage(message);
                 }
             }
         });
-        if (pingTask != null) {
-            pingTask.cancel();
-            pingTask = null;
+    }
+
+    private void runSync(Runnable runnable) {
+        if (shuttingDown.get() || !Bukkit.isPrimaryThread() && !API.getInstance().isEnabled()) return;
+
+        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
+            if (!shuttingDown.get()) runnable.run();
+        });
+    }
+
+    private void log(String message) {
+        Bukkit.getLogger().info("[BackendClient] " + message);
+    }
+
+    private void closeSocket(Socket target) {
+        if (target == null) return;
+
+        try {
+            target.close();
+        } catch (IOException ignored) {
         }
+    }
+
+    public void disconnect() {
+        if (!shuttingDown.compareAndSet(false, true)) return;
+
+        status = Status.SHUTDOWN;
+
+        cancelHeartbeat();
+        cancelReconnect();
+
         if (restartTask != null) {
             restartTask.cancel();
             restartTask = null;
         }
-        closeSocketQuietly();
-        if (listenerThread != null) {
-            listenerThread.interrupt();
+
+        Socket currentSocket = socket;
+
+        synchronized (socketLock) {
+            socket = null;
+            in = null;
+            out = null;
         }
-        if (reconnectThread != null) {
-            reconnectThread.interrupt();
+
+        closeSocket(currentSocket);
+
+        Thread thread = listenerThread;
+
+        if (thread != null) {
+            thread.interrupt();
         }
-        System.out.println("DISCONNECT END");
-        Bukkit.getScheduler().runTask(API.getInstance(), () -> {
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                if (player.hasPermission("backend.admin")) {
-                    player.sendMessage("DISCONNECT END");
-                }
-            }
-        });
-    }
-    private void closeSocketQuietly() {
-        try {
-            if (socket != null) {
-                socket.shutdownInput();
-                socket.shutdownOutput();
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (in != null) {
-                in.close();
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (out != null) {
-                out.close();
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (socket != null) {
-                socket.close();
-            }
-        } catch (Exception ignored) {}
-        in = null;
-        out = null;
-        socket = null;
+
+        executor.shutdownNow();
+
+        log("Disconnected");
     }
 }
