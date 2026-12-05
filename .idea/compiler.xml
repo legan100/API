@@ -7,10 +7,10 @@
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
         <module name="Chatsystem" />
+        <module name="API" />
       </profile>
     </annotationProcessing>
     <bytecodeTargetLevel>
-      <module name="API" target="1.5" />
       <module name="api" target="21" />
     </bytecodeTargetLevel>
   </component>

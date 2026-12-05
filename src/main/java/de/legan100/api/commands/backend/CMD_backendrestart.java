@@ -20,7 +20,6 @@ public class CMD_backendrestart implements CommandExecutor {
                 if(args.length == 0) {
                     API.getBackend().send("bc_backendrestart");
                     p.sendMessage(cfg1.getString("message.prefix") + cfg1.getString("message.backendrestart.send"));
-
                 }else {
                     p.sendMessage(cfg1.getString("message.prefix") + cfg1.getString("message.backendrestart.usage"));
                 }
