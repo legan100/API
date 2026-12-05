@@ -1,4 +1,4 @@
-package de.legan100.api.commands;
+package de.legan100.api.commands.money;
 
 import de.legan100.api.api.MoneyAPI;
 import java.io.File;

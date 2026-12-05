@@ -1,6 +1,6 @@
 package de.legan100.api.listener;
 
-import de.legan100.api.commands.CMD_Chat;
+import de.legan100.api.commands.chat.CMD_Chat;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
