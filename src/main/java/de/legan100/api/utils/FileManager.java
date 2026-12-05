@@ -72,54 +72,17 @@ public class FileManager{
             }
         }
 
-        File messageENG = new File("plugins//API//message_eng_GB.yml");
-        YamlConfiguration cfg2 = YamlConfiguration.loadConfiguration(messageENG);
-        if (!messageENG.exists())
+        File backendMessage = new File("plugins//Backend//message_de_DE.yml");
+        YamlConfiguration backendConfiguration = YamlConfiguration.loadConfiguration(backendMessage);
+        if(!backendMessage.exists()){
             try {
-                cfg2.addDefault("Message.prefix", "§aSystem §8>> §e");
-                cfg2.addDefault("Message.error", "§cFehler! Bitte melde dich beim Serverteam.");
-                cfg2.addDefault("Message.noPerms", "§cDafür benötigst du einen höheren Rang");
-                cfg2.addDefault("Message.onlyPlayerAllowed", "Dieser Befehl ist nur für Spieler gedacht.");
-                cfg2.addDefault("Message.unknownCMD", "§cUnbekannter Command!");
-                cfg2.addDefault("Message.ts", "Unser TS: legendenarmy.de");
-                cfg2.addDefault("Message.discord", "Unser Discord:");
-                cfg2.addDefault("Message.regeln", "Unser Regelwerk");
-                cfg2.addDefault("Message.offlinePlayer", "Spieler ist offline");
-                cfg2.addDefault("Message.wartung.disable", "Wartungsmodus deaktivieren");
-                cfg2.addDefault("Message.wartung.enable", "Wartungsmodus aktivieren");
-                cfg2.addDefault("Message.money.Minus", "Du kannst keinem Spieler geld abheben.");
-                cfg2.addDefault("Message.money.notEnough", "Nicht genug geld auf der Hand");
-                cfg2.addDefault("Message.money.usage", "/pay <name> <betrag>");
-                cfg2.addDefault("Message.money.MimiumOne", "Zahle min 1 Münze");
-                cfg2.addDefault("Message.money.addMoneyUsage", "/addmoney <name> <betrag>");
-                cfg2.addDefault("Message.rang.Admin", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Dev", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Content", "Du bist Admin");
-                cfg2.addDefault("Message.rang.SrMod", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Mod", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Sup", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Builder", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Media", "Du bist Media");
-                cfg2.addDefault("Message.rang.Mitarbeiter", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Premium", "Du bist Admin");
-                cfg2.addDefault("Message.rang.Spieler", "Du bist Admin");
-                cfg2.addDefault("Message.tell.myself", "du kannst dir nichts selber flüstern");
-                cfg2.addDefault("Message.tell.usage", "/msg <name> <nachricht>");
-                cfg2.addDefault("Message.chat.deaktivieren", "Chat wurde deaktiviert");
-                cfg2.addDefault("Message.chat.aktivieren", "Chat wurde aktiviert");
-                cfg2.options().copyDefaults(true);
-                cfg2.save(messageENG);
-            } catch (IOException e1) {
-                e1.printStackTrace();
-            }
-
-        File configFile = new File("config.yml");
-        YamlConfiguration config = YamlConfiguration.loadConfiguration(configFile);
-        if(!configFile.exists()){
-            try {
-                config.addDefault("money.allow","false");
-                config.options().copyDefaults(true);
-                config.save(configFile);
+                cfg1.addDefault("message.prefix", "§aSystem §8>> §e");
+                cfg1.addDefault("message.noPerms", "§cDafür benötigst du einen höheren Rang");
+                cfg1.addDefault("message.onlyPlayerAllowed", "Dieser Befehl ist nur für Spieler gedacht.");
+                cfg1.addDefault("message.offlinePlayer", "Spieler ist offline");
+                cfg1.addDefault("message.unknownCMD", "§cUnbekannter Command!");
+                backendConfiguration.options().copyDefaults(true);
+                backendConfiguration.save(backendMessage);
             }catch (IOException e1){
                 e1.printStackTrace();
             }
