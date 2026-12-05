@@ -1,6 +1,6 @@
 name: API
-version: 1.0
-api-version: 26.2
+version: 1.2
+api-version: 1.17
 author: legan100
 main: de.legan100.api.API
 commands:
